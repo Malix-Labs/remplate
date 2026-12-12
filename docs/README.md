@@ -20,7 +20,7 @@ name: "Template Sync"
 
 on:
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,8 +29,31 @@ permissions:
 
 jobs:
   sync:
+    if: ${{ !github.event.repository.is_template }}
     uses: Malix-Labs/remplate/.github/workflows/sync.yml@main
-    secrets:
-      token: ${{ secrets.GITHUB_TOKEN }}
+    secrets: inherit
+```
+<!-- editorconfig-checker-enable -->
+
+### Composite GitHub Action (e.g. with a GitHub App token)
+
+<!-- editorconfig-checker-disable -->
+```yaml
+jobs:
+  sync:
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ vars.CLIENT_ID }}
+          private-key: ${{ secrets.PRIVATE_KEY }}
+          permission-contents: "write"
+          permission-pull-requests: "write"
+          permission-workflows: "write"
+      - uses: Malix-Labs/remplate@main
+        with:
+          token: ${{ steps.app-token.outputs.token }}
 ```
 <!-- editorconfig-checker-enable -->
