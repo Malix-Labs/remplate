@@ -92,7 +92,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
-        GITHUB_TOKEN: ${{ inputs.token }}
+        NIX_CONFIG: "access-tokens = github.com=${{ inputs.token }}"
         ACTION_PATH: ${{ github.action_path }}
         TPL_URL: ${{ steps.preflight.outputs.template-url }}
         TPL_REF: ${{ inputs.ref }}
@@ -117,16 +117,9 @@ runs:
         plan=$(nix run "$ACTION_PATH" -- "${args[@]}")
         echo "$plan"
 
-        up_to_date=$(printf '%s' "$plan" | jq -r '.up_to_date')
-        branch=$(printf '%s' "$plan" | jq -r '.branch')
-        base=$(printf '%s' "$plan" | jq -r '.base')
-        tpl=$(printf '%s' "$plan" | jq -r '.template')
-        ref=$(printf '%s' "$plan" | jq -r '.ref')
-        parent=$(printf '%s' "$plan" | jq -r '.parent')
-        from_rev=$(printf '%s' "$plan" | jq -r '.from_rev // "initial"')
-        to_rev=$(printf '%s' "$plan" | jq -r '.to_rev')
-        mode=$(printf '%s' "$plan" | jq -r '.mode')
-        commit=$(printf '%s' "$plan" | jq -r '.commit // ""')
+        IFS=$'\t' read -r up_to_date branch base tpl ref parent from_rev to_rev mode commit < <(
+          printf '%s' "$plan" | jq -r '[.up_to_date, .branch, .base, .template, .ref, .parent, (.from_rev // "initial"), .to_rev, .mode, (.commit // "")] | @tsv'
+        )
 
         pr_url=""
         status="Up to date"
