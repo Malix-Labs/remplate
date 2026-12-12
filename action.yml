@@ -142,10 +142,10 @@ runs:
           if [ -n "$pr_num" ]; then
             gh pr edit "$pr_num" --title "$title" --body "$body"
             pr_url="https://github.com/${GITHUB_REPOSITORY}/pull/${pr_num}"
-            status="Updated PR #${pr_num}"
+            status="Updated <${pr_url}>"
           else
             pr_url=$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$body")
-            status="Opened PR"
+            status="Opened <${pr_url}>"
           fi
         fi
 
@@ -157,27 +157,35 @@ runs:
           echo "pr-url=${pr_url}"
         } >> "$GITHUB_OUTPUT"
 
+        head_sha=$(git rev-parse --short=7 HEAD)
         {
           echo "## Remplate Sync Summary"
           echo ""
           echo "| Field | Value |"
           echo "| --- | --- |"
-          echo "| Status | ${status}${pr_url:+ ([PR](${pr_url}))} |"
+          echo "| Status | ${status} |"
           echo "| Template | \`${tpl}@${ref}\` |"
           echo "| Mode | \`${mode}\` |"
-          echo "| Range | \`${from_rev}\` -> \`${to_rev}\` |"
-          echo "| Branch | \`${branch}\` -> \`${base}\` |"
-          if [ "$up_to_date" != "true" ]; then
+          if [ "$up_to_date" = "true" ]; then
+            echo "| Revision | \`${to_rev}\` |"
+          else
+            echo "| Range | \`${from_rev}\` → \`${to_rev}\` |"
+            echo "| Branch | \`${branch}\` → \`${base}\` |"
             echo ""
             echo '```mermaid'
-            echo "%%{init: {'gitGraph': {'mainBranchName': '${base}'}}}%%"
+            echo "---"
+            echo "config:"
+            echo "  gitGraph:"
+            echo "    mainBranchName: ${base}"
+            echo "---"
             echo "gitGraph"
             echo "  commit id: \"${parent} (base)\""
             echo "  branch \"${branch}\""
-            echo "  checkout \"${branch}\""
             echo "  commit id: \"${commit} (${to_rev})\""
-            echo "  checkout \"${base}\""
-            echo "  commit id: \"HEAD\""
+            if [ "$head_sha" != "$parent" ]; then
+              echo "  checkout \"${base}\""
+              echo "  commit id: \"HEAD\""
+            fi
             echo '```'
           fi
         } >> "$GITHUB_STEP_SUMMARY"
