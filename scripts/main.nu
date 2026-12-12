@@ -111,7 +111,7 @@ def template-slug [url: string] {
     | str trim --right --char "/"
     | path basename
     | str replace --regex '\.git$' ""
-    | str downcase
+    | str lowercase
     | str replace --regex '^template[-_.]?' ""
     | str replace --regex '[-_.]?template$' ""
     | str replace --all --regex '[^a-z0-9._-]+' "-"
