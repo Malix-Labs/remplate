@@ -30,7 +30,7 @@ inputs:
 outputs:
   up-to-date:
     description: "Whether the repository is already up to date with the upstream template"
-    value: ${{ steps.sync.outputs.up-to-date }}
+    value: ${{ steps.sync.outputs.up-to-date || 'true' }}
   branch:
     description: "Sync branch name"
     value: ${{ steps.sync.outputs.branch }}
@@ -47,22 +47,54 @@ outputs:
 runs:
   using: "composite"
   steps:
-    - if: ${{ inputs.checkout == 'true' }}
+    - name: "Resolve upstream template"
+      id: preflight
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TPL_URL: ${{ inputs.template }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "$TPL_URL" ]; then
+          repo_info=$(gh api "repos/$GITHUB_REPOSITORY" --jq '{is_template: .is_template, tpl: (.template_repository.full_name // "")}')
+          is_template=$(printf '%s' "$repo_info" | jq -r '.is_template')
+          tpl_full=$(printf '%s' "$repo_info" | jq -r '.tpl')
+          if [ "$is_template" != "true" ] && [ -n "$tpl_full" ]; then
+            TPL_URL="https://github.com/${tpl_full}.git"
+          fi
+        fi
+
+        if [ -z "$TPL_URL" ]; then
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Remplate Sync Summary"
+            echo ""
+            echo "Skipped: repository is a template or has no upstream \`template_repository\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "template-url=${TPL_URL}" >> "$GITHUB_OUTPUT"
+        fi
+
+    - if: ${{ steps.preflight.outputs.skip != 'true' && inputs.checkout == 'true' }}
       uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
         token: ${{ inputs.token }}
 
-    - if: ${{ inputs.install-nix == 'true' }}
+    - if: ${{ steps.preflight.outputs.skip != 'true' && inputs.install-nix == 'true' }}
       uses: DeterminateSystems/nix-installer-action@v22
 
     - name: "Sync template and open PR"
       id: sync
+      if: ${{ steps.preflight.outputs.skip != 'true' }}
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
         GITHUB_TOKEN: ${{ inputs.token }}
-        TPL_URL: ${{ inputs.template }}
+        ACTION_PATH: ${{ github.action_path }}
+        TPL_URL: ${{ steps.preflight.outputs.template-url }}
         TPL_REF: ${{ inputs.ref }}
         TPL_BRANCH: ${{ inputs.branch }}
         ACTOR: ${{ github.actor }}
@@ -73,29 +105,16 @@ runs:
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-        if [ -z "$TPL_URL" ]; then
-          tpl_full=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.template_repository.full_name // ""')
-          if [ -n "$tpl_full" ]; then
-            TPL_URL="https://github.com/${tpl_full}.git"
-          fi
-        fi
-
-        if [ -z "$TPL_URL" ]; then
-          echo "up-to-date=true" >> "$GITHUB_OUTPUT"
-          {
-            echo "## Remplate Sync Summary"
-            echo ""
-            echo "Skipped: no \`template\` input provided and repository has no upstream \`template_repository\`."
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
-
         args=()
         [ -n "$TPL_BRANCH" ] && args+=(--branch "$TPL_BRANCH")
         [ -n "$TPL_REF" ] && args+=(--ref "$TPL_REF")
+        if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$ACTOR" ]; then
+          author=$(gh api "/users/$ACTOR" --jq '(.name // .login) + " <" + (.email // ((.id | tostring) + "+" + .login + "@users.noreply.github.com")) + ">"' || true)
+          [ -n "$author" ] && args+=(--trailer "Co-authored-by: ${author}")
+        fi
         args+=("$TPL_URL")
 
-        plan=$(nix run github:Malix-Labs/remplate -- "${args[@]}")
+        plan=$(nix run "$ACTION_PATH" -- "${args[@]}")
         echo "$plan"
 
         up_to_date=$(printf '%s' "$plan" | jq -r '.up_to_date')
@@ -113,16 +132,7 @@ runs:
         status="Up to date"
 
         if [ "$up_to_date" != "true" ]; then
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$ACTOR" ]; then
-            author=$(gh api "/users/$ACTOR" --jq '(.name // .login) + " <" + (.email // ((.id | tostring) + "+" + .login + "@users.noreply.github.com")) + ">"' || true)
-            if [ -n "$author" ]; then
-              msg=$(git log -1 --format=%B "$branch")
-              new_commit=$(printf '%s\nCo-authored-by: %s\n' "$msg" "$author" | git commit-tree "${branch}^{tree}" -p "$(git rev-parse "${branch}^")")
-              git update-ref "refs/heads/$branch" "$new_commit"
-              commit="${new_commit:0:8}"
-            fi
-          fi
-
+          git fetch origin "$branch" 2>/dev/null || true
           git push origin "$branch" --force-with-lease
 
           title="chore(template): sync ${tpl}@${ref} (${to_rev})"
@@ -167,12 +177,13 @@ runs:
           if [ "$up_to_date" != "true" ]; then
             echo ""
             echo '```mermaid'
+            echo "%%{init: {'gitGraph': {'mainBranchName': '${base}'}}}%%"
             echo "gitGraph"
             echo "  commit id: \"${parent} (base)\""
-            echo "  branch ${branch}"
-            echo "  checkout ${branch}"
+            echo "  branch \"${branch}\""
+            echo "  checkout \"${branch}\""
             echo "  commit id: \"${commit} (${to_rev})\""
-            echo "  checkout main"
+            echo "  checkout \"${base}\""
             echo "  commit id: \"HEAD\""
             echo '```'
           fi
