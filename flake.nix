@@ -37,6 +37,7 @@
       perSystem =
         {
           config,
+          pkgs,
           ...
         }:
         {
@@ -49,7 +50,7 @@
             editorconfig-checker = {
               enable = true;
               excludes = [
-                "^flake\\.lock$"
+                "\\.lock$"
                 "^LICENSE\\.md$"
                 "\\.nix$"
               ];
@@ -117,7 +118,13 @@
             };
           };
 
-          devShells.default = config.pre-commit.devShell;
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ config.pre-commit.devShell ];
+            packages = with pkgs; [
+              gh
+              gh-actions-lock
+            ];
+          };
         };
     };
 }
