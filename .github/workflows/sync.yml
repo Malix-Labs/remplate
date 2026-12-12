@@ -17,7 +17,7 @@ on:
         default: ""
     secrets:
       token:
-        description: "Token with contents:write, pull-requests:write, and workflows:write (GitHub App token or PAT recommended so workflow updates succeed and PR checks trigger)"
+        description: "Token with contents:write, pull-requests:write, and workflows:write (GitHub App token or PAT recommended)"
 
 jobs:
   sync:
@@ -26,109 +26,10 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    env:
-      GH_TOKEN: ${{ secrets.token || github.token }}
-      GITHUB_TOKEN: ${{ secrets.token || github.token }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: Malix-Labs/remplate@main
         with:
-          fetch-depth: 0
+          template: ${{ inputs.template }}
+          ref: ${{ inputs.ref }}
+          branch: ${{ inputs.branch }}
           token: ${{ secrets.token || github.token }}
-      - uses: DeterminateSystems/nix-installer-action@v22
-      - name: "Sync template and open PR"
-        env:
-          TPL_URL: ${{ inputs.template }}
-          TPL_REF: ${{ inputs.ref }}
-          TPL_BRANCH: ${{ inputs.branch }}
-          ACTOR: ${{ github.actor }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if [ -z "$TPL_URL" ]; then
-            tpl_full=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.template_repository.full_name // ""')
-            if [ -n "$tpl_full" ]; then
-              TPL_URL="https://github.com/${tpl_full}.git"
-            fi
-          fi
-
-          args=()
-          [ -n "$TPL_BRANCH" ] && args+=(--branch "$TPL_BRANCH")
-          [ -n "$TPL_REF" ] && args+=(--ref "$TPL_REF")
-          [ -n "$TPL_URL" ] && args+=("$TPL_URL")
-
-          plan=$(nix run github:Malix-Labs/remplate -- "${args[@]}")
-          echo "$plan"
-
-          up_to_date=$(printf '%s' "$plan" | jq -r '.up_to_date')
-          branch=$(printf '%s' "$plan" | jq -r '.branch')
-          base=$(printf '%s' "$plan" | jq -r '.base')
-          tpl=$(printf '%s' "$plan" | jq -r '.template')
-          ref=$(printf '%s' "$plan" | jq -r '.ref')
-          parent=$(printf '%s' "$plan" | jq -r '.parent')
-          from_rev=$(printf '%s' "$plan" | jq -r '.from_rev // "initial"')
-          to_rev=$(printf '%s' "$plan" | jq -r '.to_rev')
-          mode=$(printf '%s' "$plan" | jq -r '.mode')
-          commit=$(printf '%s' "$plan" | jq -r '.commit // ""')
-
-          pr_url=""
-          status="Up to date"
-
-          if [ "$up_to_date" != "true" ]; then
-            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$ACTOR" ]; then
-              author=$(gh api "/users/$ACTOR" --jq '(.name // .login) + " <" + (.email // ((.id | tostring) + "+" + .login + "@users.noreply.github.com")) + ">"' || true)
-              if [ -n "$author" ]; then
-                msg=$(git log -1 --format=%B "$branch")
-                new_commit=$(printf '%s\nCo-authored-by: %s\n' "$msg" "$author" | git commit-tree "${branch}^{tree}" -p "$(git rev-parse "${branch}^")")
-                git update-ref "refs/heads/$branch" "$new_commit"
-                commit="${new_commit:0:8}"
-              fi
-            fi
-
-            git push origin "$branch" --force-with-lease
-
-            title="chore(template): sync ${tpl}@${ref} (${to_rev})"
-            body=$(cat <<EOF
-          Syncs upstream template updates from \`${tpl}@${ref}\` (\`${to_rev}\`).
-
-          - **Mode**: \`${mode}\`
-          - **From**: \`${from_rev}\`
-          - **To**: \`${to_rev}\`
-          EOF
-            )
-
-            pr_num=$(gh pr list --head "$branch" --base "$base" --state open --json number --jq '.[0].number // ""')
-            if [ -n "$pr_num" ]; then
-              gh pr edit "$pr_num" --title "$title" --body "$body"
-              pr_url="https://github.com/${GITHUB_REPOSITORY}/pull/${pr_num}"
-              status="Updated PR #${pr_num}"
-            else
-              pr_url=$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$body")
-              status="Opened PR"
-            fi
-          fi
-
-          {
-            echo "## Remplate Sync Summary"
-            echo ""
-            echo "| Field | Value |"
-            echo "| --- | --- |"
-            echo "| Status | ${status}${pr_url:+ ([PR](${pr_url}))} |"
-            echo "| Template | \`${tpl}@${ref}\` |"
-            echo "| Mode | \`${mode}\` |"
-            echo "| Range | \`${from_rev}\` -> \`${to_rev}\` |"
-            echo "| Branch | \`${branch}\` -> \`${base}\` |"
-            if [ "$up_to_date" != "true" ]; then
-              echo ""
-              echo '```mermaid'
-              echo "gitGraph"
-              echo "  commit id: \"${parent} (base)\""
-              echo "  branch ${branch}"
-              echo "  checkout ${branch}"
-              echo "  commit id: \"${commit} (${to_rev})\""
-              echo "  checkout main"
-              echo "  commit id: \"HEAD\""
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
