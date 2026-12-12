@@ -6,8 +6,45 @@ def git-run [dir: string, ...args: string] {
     $res.stdout | str trim
 }
 
+def git-run-stdin [dir: string, stdin: string, ...args: string] {
+    let res = (
+        do {
+            $stdin | ^git -C $dir ...$args
+        }
+        | complete
+    )
+    if $res.exit_code != 0 {
+        error make {msg: $"git ($args | str join ' ') failed: ($res.stderr | str trim)"}
+    }
+    $res.stdout | str trim
+}
+
 def git-try [dir: string, ...args: string] {
     do { ^git -C $dir ...$args } | complete
+}
+
+def short-sha [sha: string] {
+    $sha | str substring 0..<7
+}
+
+def detect-default-branch [dir: string, url: string] {
+    let res = (git-try $dir "ls-remote" "--symref" $url "HEAD")
+    if $res.exit_code == 0 {
+        let sym = (
+			$res.stdout
+			| lines
+			| where {|line| $line | str starts-with "ref: refs/heads/" }
+		)
+        if not ($sym | is-empty) {
+            return (
+				$sym.0
+				| split row "\t"
+				| get 0
+				| str replace "ref: refs/heads/" ""
+			)
+        }
+    }
+    "main"
 }
 
 def cleanup-remplate-refs [dir: string] {
@@ -51,13 +88,13 @@ def build-overlay-tree [
 					if not ($changed | is-empty) {
 						let entries = (git-run $dir "ls-tree" "-r" $target_tree "--" ...$changed)
 						if $entries != "" {
-							$entries | ^git -C $dir update-index --index-info
+							git-run-stdin $dir $entries "update-index" "--index-info" | ignore
 						}
 					}
 				} else {
 					let entries = (git-run $dir "ls-tree" "-r" $target_tree)
 					if $entries != "" {
-						$entries | ^git -C $dir update-index --index-info
+						git-run-stdin $dir $entries "update-index" "--index-info" | ignore
 					}
 				}
 
@@ -77,7 +114,7 @@ def find-last-sync [dir: string, target_base: string, template: string] {
     let sep = "\u{1f}"
     let fmt = $"%H%x1f%\(trailers:key=Template-Repo,valueonly,separator=\)%x1f%\(trailers:key=Template-Rev,valueonly,separator=\)%x1f%\(trailers:key=Template-Ref,valueonly,separator=\)%x1f%\(trailers:key=Template-Mode,valueonly,separator=\)"
     let rows = (
-		git-run $dir "log" $target_base $"--format=($fmt)"
+		git-run $dir "log" $target_base "--grep=^Template-Rev: " $"--format=($fmt)"
 		| lines
 		| where {|line| $line != "" }
 		| each {|line|
@@ -136,10 +173,10 @@ export def main [
     let tpl_arg = $template | default ""
     let last_sync = (find-last-sync $dir $target_base $tpl_arg)
 
-    mut last_rev = if $last_sync != null { $last_sync.rev } else { "" }
-    let last_repo = if $last_sync != null { $last_sync.repo } else { "" }
-    let last_ref = if $last_sync != null { $last_sync.ref } else { "" }
-    let last_mode = if $last_sync != null { $last_sync.mode } else { "" }
+    mut last_rev = $last_sync.rev? | default ""
+    let last_repo = $last_sync.repo? | default ""
+    let last_ref = $last_sync.ref? | default ""
+    let last_mode = $last_sync.mode? | default ""
 
     let tpl_url = if $tpl_arg != "" { $tpl_arg } else { $last_repo }
     if $tpl_url == "" {
@@ -180,7 +217,7 @@ export def main [
             $parent = $last_sync.commit
             $mode = if $last_mode != "" { $last_mode } else { "template-root" }
             if $resolved_ref == "" {
-                $resolved_ref = "main"
+                $resolved_ref = (detect-default-branch $dir $tpl_url)
             }
         } else {
             let root = (
@@ -228,7 +265,7 @@ export def main [
             } else {
                 $mode = "adopt"
                 if $resolved_ref == "" {
-                    $resolved_ref = "main"
+                    $resolved_ref = (detect-default-branch $dir $tpl_url)
                 }
             }
         }
@@ -244,7 +281,7 @@ export def main [
 
         let target_rev = (git-run $dir "rev-parse" $"refs/remplate/heads/($resolved_ref)")
         let target_tree = (git-run $dir "rev-parse" $"($target_rev)^{tree}")
-        let short_target = $target_rev | str substring 0..<7
+        let short_target = (short-sha $target_rev)
 
         let plan = {
             template: $tpl_url
@@ -252,14 +289,8 @@ export def main [
             mode: $mode
             base: $target_base
             branch: $resolved_branch
-            parent: ($parent | str substring 0..<7)
-            from_rev: (
-                if $last_rev == "" {
-                    null
-                } else {
-                    $last_rev | str substring 0..<7
-                }
-            )
+            parent: (short-sha $parent)
+            from_rev: (if $last_rev == "" { null } else { short-sha $last_rev })
             to_rev: $short_target
             up_to_date: ($last_rev == $target_rev)
         }
@@ -293,10 +324,16 @@ export def main [
         }
 
         let new_commit = (
-			$commit_msg
-			| ^git -C $dir commit-tree $new_tree -p $parent ...$sign_args
-			| str trim
-		)
+            (git-run-stdin
+                $dir
+                $commit_msg
+                "commit-tree"
+                $new_tree
+                "-p"
+                $parent
+                ...$sign_args
+            )
+        )
 
         (git-run
             $dir
@@ -306,7 +343,7 @@ export def main [
         ) | ignore
         cleanup-remplate-refs $dir
 
-        print ($plan | insert commit ($new_commit | str substring 0..<7) | to json)
+        print ($plan | insert commit (short-sha $new_commit) | to json)
     } catch {|err|
         cleanup-remplate-refs $dir
         error make $err
