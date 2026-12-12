@@ -70,7 +70,7 @@
             editorconfig-checker = {
               enable = true;
               excludes = [
-                "^flake\\.lock$"
+                "\\.lock$"
                 "^LICENSE\\.md$"
                 "\\.nix$"
                 "\\.nu$"
@@ -163,6 +163,7 @@
             inputsFrom = [ config.pre-commit.devShell ];
             packages = with pkgs; [
               gh
+              gh-actions-lock
               git
               nushell
             ];
