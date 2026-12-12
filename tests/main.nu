@@ -1,0 +1,294 @@
+def git-in [dir: string, ...args: string] {
+    let res = do { ^git -C $dir ...$args } | complete
+    if $res.exit_code != 0 {
+        error make {msg: $"git ($args | str join ' ') failed in ($dir): ($res.stderr)"}
+    }
+    $res.stdout | str trim
+}
+
+def init-git-repo [dir: string] {
+    mkdir $dir
+    git-in $dir "init" "-b" "main" | ignore
+    git-in $dir "config" "user.name" "Test User" | ignore
+    git-in $dir "config" "user.email" "test@example.com" | ignore
+    git-in $dir "config" "commit.gpgsign" "false" | ignore
+}
+
+def root-count [dir: string] {
+    git-in $dir "rev-list" "--max-parents=0" "main" | lines | where {|l| $l != "" } | length
+}
+
+def run-remplate [script: string, ...args: string] {
+    let res = do { ^nu $script ...$args } | complete
+    if $res.exit_code != 0 {
+        error make {
+            msg: $"remplate ($args | str join ' ') failed:\nstdout: ($res.stdout)\nstderr: ($res.stderr)"
+        }
+    }
+    $res.stdout | str trim | from json
+}
+
+def assert-eq [actual, expected, label: string] {
+    if $actual != $expected {
+        error make {msg: $"FAIL [($label)]: expected '($expected)', got '($actual)'"}
+    }
+    print $"  PASS: ($label)"
+}
+
+def main [] {
+    let script = $env.PWD | path join "scripts" "main.nu"
+    let tmp = (^mktemp -d | str trim)
+
+    try {
+        let tpl = $tmp | path join "Template"
+        init-git-repo $tpl
+        "v1\n" | save ($tpl | path join "shared.txt")
+        "https://github.com/<USERNAME>/<REPOSITORY>\n" | save ($tpl | path join "SECURITY.md")
+        "old-only\n" | save ($tpl | path join "deprecated.txt")
+        git-in $tpl "add" "-A" | ignore
+        git-in $tpl "commit" "-m" "T1: initial template" | ignore
+        let t1_tree = (git-in $tpl "rev-parse" "HEAD^{tree}")
+
+        print "Test 1: root-template auto-detection, sync T1->T2, merge, delete branch, sync T2->T3"
+        let child1 = $tmp | path join "Child1"
+        init-git-repo $child1
+        cp ($tpl | path join "shared.txt") ($child1 | path join "shared.txt")
+        cp ($tpl | path join "SECURITY.md") ($child1 | path join "SECURITY.md")
+        cp ($tpl | path join "deprecated.txt") ($child1 | path join "deprecated.txt")
+        git-in $child1 "add" "-A" | ignore
+        git-in $child1 "commit" "-m" "Initial commit" | ignore
+        (assert-eq
+            (git-in $child1 "rev-parse" "HEAD^{tree}")
+            $t1_tree
+            "Child1 root tree matches Template T1 tree"
+        )
+
+        "https://github.com/Malix-Labs/Child1\n" | save --force ($child1 | path join "SECURITY.md")
+        "hello app\n" | save ($child1 | path join "app.txt")
+        git-in $child1 "add" "-A" | ignore
+        git-in $child1 "commit" "-m" "feat: init Child1" | ignore
+
+        let plan1 = (run-remplate $script $tpl "--dir" $child1 "--dry-run")
+        (assert-eq
+            $plan1.mode
+            "template-root"
+            "Case 1 detected as template-root"
+        )
+        (assert-eq
+            $plan1.branch
+            "root-template"
+            "Case 1 defaults branch to root-template"
+        )
+        assert-eq $plan1.ref "main" "Case 1 auto-detected branch main"
+        assert-eq $plan1.up_to_date true "Already up to date at T1"
+
+        "v2\n" | save --force ($tpl | path join "shared.txt")
+        "new-file\n" | save ($tpl | path join "extra.txt")
+        rm ($tpl | path join "deprecated.txt")
+        git-in $tpl "add" "-A" | ignore
+        (git-in
+            $tpl
+            "commit"
+            "-m"
+            "T2: update shared, add extra, remove deprecated"
+        ) | ignore
+        let t2 = (git-in $tpl "rev-parse" "HEAD")
+
+        run-remplate $script $tpl "--dir" $child1 | ignore
+        git-in $child1 "merge" "--no-edit" "root-template" | ignore
+        git-in $child1 "branch" "-D" "root-template" | ignore
+
+        (assert-eq
+            (root-count $child1)
+            1
+            "Case 1 keeps single root after T2 merge"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "shared.txt") | str trim)
+            "v2"
+            "shared.txt updated to v2"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "extra.txt") | str trim)
+            "new-file"
+            "extra.txt added"
+        )
+        (assert-eq
+            (($child1 | path join "deprecated.txt") | path exists)
+            false
+            "deprecated.txt removed"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "SECURITY.md") | str trim)
+            "https://github.com/Malix-Labs/Child1"
+            "placeholder replacement preserved"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "app.txt") | str trim)
+            "hello app"
+            "app.txt preserved"
+        )
+
+        let plan2 = (run-remplate $script "--dir" $child1 "--dry-run")
+        (assert-eq
+            $plan2.up_to_date
+            true
+            "Up to date at T2 without passing template URL"
+        )
+        (assert-eq
+            $plan2.from_rev
+            ($t2 | str substring 0..7)
+            "Trailer tracked T2"
+        )
+
+        "v3\n" | save --force ($tpl | path join "shared.txt")
+        git-in $tpl "add" "-A" | ignore
+        git-in $tpl "commit" "-m" "T3: bump shared to v3" | ignore
+
+        run-remplate $script "--dir" $child1 | ignore
+        git-in $child1 "merge" "--no-edit" "root-template" | ignore
+        (assert-eq
+            (root-count $child1)
+            1
+            "Case 1 keeps single root after T3 merge"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "shared.txt") | str trim)
+            "v3"
+            "shared.txt updated to v3"
+        )
+
+        print "Test 2: adopt mode preserves existing files, single root across T3 -> T4"
+        let child2 = $tmp | path join "Child2"
+        init-git-repo $child2
+        "my legacy code\n" | save ($child2 | path join "legacy.rs")
+        git-in $child2 "add" "-A" | ignore
+        git-in $child2 "commit" "-m" "Initial unrelated repo" | ignore
+
+        "more code\n" | save ($child2 | path join "feature.rs")
+        git-in $child2 "add" "-A" | ignore
+        git-in $child2 "commit" "-m" "feat: add feature" | ignore
+
+        let adopt_plan = (run-remplate $script $tpl "--dir" $child2 "--dry-run")
+        assert-eq $adopt_plan.mode "adopt" "Case 2 detected as adopt"
+        (assert-eq
+            $adopt_plan.branch
+            "root-template"
+            "Case 2 does not duplicate template in branch name"
+        )
+
+        run-remplate $script $tpl "--dir" $child2 | ignore
+        git-in $child2 "merge" "--no-edit" "root-template" | ignore
+        git-in $child2 "branch" "-D" "root-template" | ignore
+
+        (assert-eq
+            (root-count $child2)
+            1
+            "Case 2 keeps single root after adoption"
+        )
+        (assert-eq
+            (open --raw ($child2 | path join "legacy.rs") | str trim)
+            "my legacy code"
+            "legacy.rs preserved"
+        )
+        (assert-eq
+            (open --raw ($child2 | path join "feature.rs") | str trim)
+            "more code"
+            "feature.rs preserved"
+        )
+        (assert-eq
+            (open --raw ($child2 | path join "shared.txt") | str trim)
+            "v3"
+            "Template shared.txt adopted"
+        )
+
+        "updated legacy code\n" | save --force ($child2 | path join "legacy.rs")
+        git-in $child2 "add" "-A" | ignore
+        git-in $child2 "commit" "-m" "refactor: update legacy" | ignore
+
+        "v4\n" | save --force ($tpl | path join "shared.txt")
+        rm ($tpl | path join "extra.txt")
+        git-in $tpl "add" "-A" | ignore
+        git-in $tpl "commit" "-m" "T4: bump shared to v4, remove extra" | ignore
+
+        run-remplate $script $tpl "--dir" $child2 | ignore
+        git-in $child2 "merge" "--no-edit" "root-template" | ignore
+
+        (assert-eq
+            (root-count $child2)
+            1
+            "Case 2 keeps single root after T4 sync"
+        )
+        (assert-eq
+            (open --raw ($child2 | path join "legacy.rs") | str trim)
+            "updated legacy code"
+            "legacy.rs edits preserved"
+        )
+        (assert-eq
+            (open --raw ($child2 | path join "shared.txt") | str trim)
+            "v4"
+            "shared.txt updated to v4"
+        )
+        (assert-eq
+            (($child2 | path join "extra.txt") | path exists)
+            false
+            "extra.txt deleted cleanly"
+        )
+
+        print "Test 3: multiple upstream templates in one repository"
+        let tpl2 = $tmp | path join "RustTemplate"
+        init-git-repo $tpl2
+        "rust-v1\n" | save ($tpl2 | path join "rustfmt.toml")
+        git-in $tpl2 "add" "-A" | ignore
+        git-in $tpl2 "commit" "-m" "R1: initial rust template" | ignore
+
+        let r1 = (run-remplate $script $tpl2 "--dir" $child1)
+        (assert-eq
+            $r1.branch
+            "root-template-rust"
+            "Second template strips redundant template suffix"
+        )
+        git-in $child1 "merge" "--no-edit" "root-template-rust" | ignore
+        git-in $child1 "branch" "-D" "root-template-rust" | ignore
+
+        (assert-eq
+            (root-count $child1)
+            1
+            "Multi-template keeps single root"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "rustfmt.toml") | str trim)
+            "rust-v1"
+            "Second template file added"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "shared.txt") | str trim)
+            "v3"
+            "Primary template file untouched"
+        )
+
+        "rust-v2\n" | save --force ($tpl2 | path join "rustfmt.toml")
+        git-in $tpl2 "add" "-A" | ignore
+        git-in $tpl2 "commit" "-m" "R2: bump rustfmt" | ignore
+
+        run-remplate $script $tpl2 "--dir" $child1 | ignore
+        git-in $child1 "merge" "--no-edit" "root-template-rust" | ignore
+        (assert-eq
+            (open --raw ($child1 | path join "rustfmt.toml") | str trim)
+            "rust-v2"
+            "Second template updated independently"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join "shared.txt") | str trim)
+            "v3"
+            "Primary template still at v3"
+        )
+
+        print "All remplate unit tests passed!"
+    } catch {|err|
+        rm -rf $tmp
+        error make $err
+    }
+
+    rm -rf $tmp
+}

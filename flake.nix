@@ -1,4 +1,6 @@
 {
+  description = "Sync Templates Cleanly";
+
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
 
@@ -37,13 +39,32 @@
       perSystem =
         {
           config,
+          pkgs,
           ...
         }:
+        let
+          inherit (pkgs) lib;
+
+          remplate = pkgs.writers.writeNuBin "remplate" {
+            makeWrapperArgs = [
+              "--prefix"
+              "PATH"
+              ":"
+              (lib.makeBinPath [
+                pkgs.coreutils
+                pkgs.git
+              ])
+            ];
+          } (lib.readFile ./scripts/main.nu);
+        in
         {
           pre-commit.settings.hooks = {
             nixfmt.enable = true;
             deadnix.enable = true;
             statix.enable = true;
+            nufmt.enable = true;
+            nu-check.enable = true;
+            nu-lint.enable = true;
             actionlint.enable = true;
             gitleaks.enable = true;
             editorconfig-checker = {
@@ -52,6 +73,7 @@
                 "^flake\\.lock$"
                 "^LICENSE\\.md$"
                 "\\.nix$"
+                "\\.nu$"
               ];
             };
             rumdl = {
@@ -117,7 +139,34 @@
             };
           };
 
-          devShells.default = config.pre-commit.devShell;
+          packages = {
+            inherit remplate;
+            default = remplate;
+          };
+
+          checks.unit-tests =
+            pkgs.runCommand "remplate-unit-tests"
+              {
+                nativeBuildInputs = [
+                  pkgs.coreutils
+                  pkgs.git
+                  pkgs.nushell
+                ];
+              }
+              ''
+                cd ${./.}
+                HOME=$TMPDIR nu tests/main.nu
+                touch $out
+              '';
+
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ config.pre-commit.devShell ];
+            packages = with pkgs; [
+              gh
+              git
+              nushell
+            ];
+          };
         };
     };
 }
