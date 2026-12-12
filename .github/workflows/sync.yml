@@ -1,0 +1,91 @@
+name: "Template Sync"
+
+on:
+  workflow_call:
+    inputs:
+      template:
+        description: "Git URL of the upstream template repository (auto-detected from GitHub template_repository if empty)"
+        type: string
+        default: ""
+      ref:
+        description: "Upstream branch (auto-detected if empty)"
+        type: string
+        default: ""
+      branch:
+        description: "Sync PR branch name (defaults to root-template or root-template-<name>)"
+        type: string
+        default: ""
+    secrets:
+      token:
+        description: "Token with contents:write and pull-requests:write"
+
+jobs:
+  sync:
+    name: "Sync Template"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.token || github.token }}
+      GITHUB_TOKEN: ${{ secrets.token || github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.token || github.token }}
+      - uses: DeterminateSystems/nix-installer-action@v22
+      - name: "Sync template and open PR"
+        env:
+          TPL_URL: ${{ inputs.template }}
+          TPL_REF: ${{ inputs.ref }}
+          TPL_BRANCH: ${{ inputs.branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -z "$TPL_URL" ]; then
+            tpl_full=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.template_repository.full_name // ""')
+            if [ -n "$tpl_full" ]; then
+              TPL_URL="https://github.com/${tpl_full}.git"
+            fi
+          fi
+
+          args=()
+          [ -n "$TPL_BRANCH" ] && args+=(--branch "$TPL_BRANCH")
+          [ -n "$TPL_REF" ] && args+=(--ref "$TPL_REF")
+          [ -n "$TPL_URL" ] && args+=("$TPL_URL")
+
+          plan=$(nix run github:Malix-Labs/remplate -- "${args[@]}")
+          echo "$plan"
+
+          if [ "$(printf '%s' "$plan" | jq -r '.up_to_date')" = "true" ]; then
+            exit 0
+          fi
+
+          branch=$(printf '%s' "$plan" | jq -r '.branch')
+          base=$(printf '%s' "$plan" | jq -r '.base')
+          tpl=$(printf '%s' "$plan" | jq -r '.template')
+          ref=$(printf '%s' "$plan" | jq -r '.ref')
+          from_rev=$(printf '%s' "$plan" | jq -r '.from_rev // "initial"')
+          to_rev=$(printf '%s' "$plan" | jq -r '.to_rev')
+          mode=$(printf '%s' "$plan" | jq -r '.mode')
+
+          git push origin "$branch" --force-with-lease
+
+          title="chore(template): sync ${tpl}@${ref} (${to_rev})"
+          body=$(cat <<EOF
+          Syncs upstream template updates from \`${tpl}@${ref}\` (\`${to_rev}\`).
+
+          - **Mode**: \`${mode}\`
+          - **From**: \`${from_rev}\`
+          - **To**: \`${to_rev}\`
+          EOF
+          )
+
+          pr_num=$(gh pr list --head "$branch" --base "$base" --state open --json number --jq '.[0].number // ""')
+          if [ -n "$pr_num" ]; then
+            gh pr edit "$pr_num" --title "$title" --body "$body"
+          else
+            gh pr create --base "$base" --head "$branch" --title "$title" --body "$body"
+          fi
