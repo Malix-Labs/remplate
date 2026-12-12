@@ -123,6 +123,7 @@ export def main [
 	--ref: string = "" # Upstream branch (auto-detected when omitted)
 	--branch: string = "" # Local sync branch (defaults to root-template or root-template-<name>)
 	--base: string = "" # Target branch in this repository (defaults to current branch)
+	--trailer: string = "" # Optional extra commit trailer (e.g. "Co-authored-by: Name <email>")
 	--dry-run # Print sync plan as JSON without modifying git refs
 	--dir: string = "." # Path to target git repository
 ] {
@@ -243,7 +244,7 @@ export def main [
 
         let target_rev = (git-run $dir "rev-parse" $"refs/remplate/heads/($resolved_ref)")
         let target_tree = (git-run $dir "rev-parse" $"($target_rev)^{tree}")
-        let short_target = $target_rev | str substring 0..7
+        let short_target = $target_rev | str substring 0..<7
 
         let plan = {
             template: $tpl_url
@@ -251,12 +252,12 @@ export def main [
             mode: $mode
             base: $target_base
             branch: $resolved_branch
-            parent: ($parent | str substring 0..7)
+            parent: ($parent | str substring 0..<7)
             from_rev: (
                 if $last_rev == "" {
                     null
                 } else {
-                    $last_rev | str substring 0..7
+                    $last_rev | str substring 0..<7
                 }
             )
             to_rev: $short_target
@@ -281,10 +282,19 @@ export def main [
             )
         }
 
-        let commit_msg = $"chore\(template\): sync ($tpl_url)@($resolved_ref) \(($short_target)\)\n\nTemplate-Repo: ($tpl_url)\nTemplate-Ref: ($resolved_ref)\nTemplate-Rev: ($target_rev)\nTemplate-Mode: ($mode)\n"
+        let extra_trailer = if $trailer != "" { $"($trailer)\n" } else { "" }
+        let commit_msg = $"chore\(template\): sync ($tpl_url)@($resolved_ref) \(($short_target)\)\n\nTemplate-Repo: ($tpl_url)\nTemplate-Ref: ($resolved_ref)\nTemplate-Rev: ($target_rev)\nTemplate-Mode: ($mode)\n($extra_trailer)"
+
+        let gpgsign = (git-try $dir "config" "--type=bool" "commit.gpgsign")
+        let sign_args = if ($gpgsign.exit_code == 0) and (($gpgsign.stdout | str trim) == "true") {
+            ["-S"]
+        } else {
+            []
+        }
+
         let new_commit = (
 			$commit_msg
-			| ^git -C $dir commit-tree $new_tree -p $parent
+			| ^git -C $dir commit-tree $new_tree -p $parent ...$sign_args
 			| str trim
 		)
 
@@ -296,7 +306,7 @@ export def main [
         ) | ignore
         cleanup-remplate-refs $dir
 
-        print ($plan | insert commit ($new_commit | str substring 0..7) | to json)
+        print ($plan | insert commit ($new_commit | str substring 0..<7) | to json)
     } catch {|err|
         cleanup-remplate-refs $dir
         error make $err

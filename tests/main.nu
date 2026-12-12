@@ -137,7 +137,7 @@ def main [] {
         )
         (assert-eq
             $plan2.from_rev
-            ($t2 | str substring 0..7)
+            ($t2 | str substring 0..<7)
             "Trailer tracked T2"
         )
 
