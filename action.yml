@@ -138,10 +138,11 @@ runs:
         EOF
           )
 
-          pr_num=$(gh pr list --head "$branch" --base "$base" --state open --json number --jq '.[0].number // ""')
+          IFS=$'\t' read -r pr_num pr_url < <(
+            gh pr list --head "$branch" --base "$base" --state open --json number,url --jq '(.[0] // {}) | [(.number // ""), (.url // "")] | @tsv'
+          )
           if [ -n "$pr_num" ]; then
             gh pr edit "$pr_num" --title "$title" --body "$body"
-            pr_url="https://github.com/${GITHUB_REPOSITORY}/pull/${pr_num}"
             status="Updated <${pr_url}>"
           else
             pr_url=$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$body")

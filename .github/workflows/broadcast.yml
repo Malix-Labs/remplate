@@ -1,0 +1,116 @@
+name: "Remplate Broadcast"
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Template branch to broadcast (defaults to the triggering ref_name)"
+        required: false
+        type: string
+        default: ""
+      owners:
+        description: "Comma-separated GitHub users/orgs to scan (defaults to repository owner)"
+        required: false
+        type: string
+        default: ""
+      branch:
+        description: "Sync PR branch name override"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      token:
+        description: "GitHub App installation token or PAT with contents:write, pull-requests:write, and workflows:write on downstream repos"
+        required: true
+
+permissions: {}
+
+jobs:
+  discover:
+    name: "Discover Downstream Repos"
+    runs-on: ubuntu-latest
+    outputs:
+      repos: ${{ steps.list.outputs.repos }}
+    steps:
+      - name: "List repositories created from this template"
+        id: list
+        env:
+          GH_TOKEN: ${{ secrets.token }}
+          OWNERS: ${{ inputs.owners || github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          query=$(cat <<'GRAPHQL'
+            query($owner: String!, $endCursor: String) {
+              repositoryOwner(login: $owner) {
+                repositories(first: 100, after: $endCursor, ownerAffiliations: OWNER) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    nameWithOwner
+                    isArchived
+                    isTemplate
+                    templateRepository { nameWithOwner }
+                  }
+                }
+              }
+            }
+          GRAPHQL
+          )
+
+          matched=()
+          IFS=',' read -ra owner_list <<< "$OWNERS"
+          for raw_owner in "${owner_list[@]}"; do
+            owner=$(printf '%s' "$raw_owner" | xargs)
+            [ -z "$owner" ] && continue
+            while IFS= read -r repo; do
+              [ -n "$repo" ] && matched+=("$repo")
+            done < <(
+              gh api graphql --paginate -f owner="$owner" -f query="$query" \
+                --jq ".data.repositoryOwner.repositories.nodes[] | select(.isArchived == false and .isTemplate == false and .templateRepository.nameWithOwner == \"${GITHUB_REPOSITORY}\") | .nameWithOwner"
+            )
+          done
+
+          if [ "${#matched[@]}" -eq 0 ]; then
+            repos="[]"
+          else
+            repos=$(printf '%s\n' "${matched[@]}" | jq -Rsc 'split("\n") | map(select(length > 0)) | unique')
+          fi
+
+          echo "repos=${repos}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Remplate Broadcast"
+            echo ""
+            count=$(printf '%s' "$repos" | jq 'length')
+            if [ "$count" -eq 0 ]; then
+              echo "No downstream repositories found for \`${GITHUB_REPOSITORY}\`."
+            else
+              echo "Syncing **${count}** downstream repositories from \`${GITHUB_REPOSITORY}\`:"
+              echo ""
+              printf '%s' "$repos" | jq -r '.[] | "- `" + . + "`"'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sync:
+    name: "Sync ${{ matrix.repo }}"
+    needs: discover
+    if: ${{ needs.discover.outputs.repos != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: ${{ fromJson(needs.discover.outputs.repos) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
+        with:
+          repository: ${{ matrix.repo }}
+          fetch-depth: 0
+          token: ${{ secrets.token }}
+
+      - uses: Malix-Labs/remplate@main
+        with:
+          checkout: "false"
+          template: "https://github.com/${{ github.repository }}.git"
+          ref: ${{ inputs.ref || github.ref_name }}
+          branch: ${{ inputs.branch }}
+          token: ${{ secrets.token }}
