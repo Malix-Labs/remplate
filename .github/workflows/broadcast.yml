@@ -18,10 +18,18 @@ on:
         required: false
         type: string
         default: ""
+      app-client-id:
+        description: "GitHub App Client ID (used with secrets.app-private-key instead of secrets.token)"
+        required: false
+        type: string
+        default: ""
     secrets:
       token:
-        description: "GitHub App installation token or PAT with contents:write, pull-requests:write, and workflows:write on downstream repos"
-        required: true
+        description: "PAT with contents:write, pull-requests:write, and workflows:write on downstream repos"
+        required: false
+      app-private-key:
+        description: "GitHub App Private Key (used with inputs.app-client-id)"
+        required: false
 
 permissions: {}
 
@@ -32,10 +40,20 @@ jobs:
     outputs:
       repos: ${{ steps.list.outputs.repos }}
     steps:
+      - name: "Mint read-only GitHub App token"
+        id: app-token
+        if: ${{ inputs.app-client-id != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0 # zizmor: ignore[github-app]
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          permission-metadata: "read"
+
       - name: "List repositories created from this template"
         id: list
         env:
-          GH_TOKEN: ${{ secrets.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.token }}
           OWNERS: ${{ inputs.owners || github.repository_owner }}
         run: |
           set -euo pipefail
@@ -73,7 +91,12 @@ jobs:
           if [ "${#matched[@]}" -eq 0 ]; then
             repos="[]"
           else
-            repos=$(printf '%s\n' "${matched[@]}" | jq -Rsc 'split("\n") | map(select(length > 0)) | unique')
+            repos=$(printf '%s\n' "${matched[@]}" | jq -Rsc '
+              split("\n")
+              | map(select(length > 0))
+              | unique
+              | map(split("/") | {owner: .[0], name: .[1], full_name: (.[0] + "/" + .[1])})
+            ')
           fi
 
           echo "repos=${repos}" >> "$GITHUB_OUTPUT"
@@ -87,12 +110,12 @@ jobs:
             else
               echo "Syncing **${count}** downstream repositories from \`${GITHUB_REPOSITORY}\`:"
               echo ""
-              printf '%s' "$repos" | jq -r '.[] | "- `" + . + "`"'
+              printf '%s' "$repos" | jq -r '.[] | "- `" + .full_name + "`"'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   sync:
-    name: "Sync ${{ matrix.repo }}"
+    name: "Sync ${{ matrix.repo.full_name }}"
     needs: discover
     if: ${{ needs.discover.outputs.repos != '[]' }}
     runs-on: ubuntu-latest
@@ -101,11 +124,24 @@ jobs:
       matrix:
         repo: ${{ fromJson(needs.discover.outputs.repos) }}
     steps:
+      - name: "Mint repo-scoped GitHub App token"
+        id: app-token
+        if: ${{ inputs.app-client-id != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ matrix.repo.owner }}
+          repositories: ${{ matrix.repo.name }}
+          permission-contents: "write"
+          permission-pull-requests: "write"
+          permission-workflows: "write"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
-          repository: ${{ matrix.repo }}
+          repository: ${{ matrix.repo.full_name }}
           fetch-depth: 0
-          token: ${{ secrets.token }}
+          token: ${{ steps.app-token.outputs.token || secrets.token }}
 
       - uses: Malix-Labs/remplate@main
         with:
@@ -113,4 +149,4 @@ jobs:
           template: "https://github.com/${{ github.repository }}.git"
           ref: ${{ inputs.ref || github.ref_name }}
           branch: ${{ inputs.branch }}
-          token: ${{ secrets.token }}
+          token: ${{ steps.app-token.outputs.token || secrets.token }}
