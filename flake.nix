@@ -66,6 +66,18 @@
             nu-check.enable = true;
             nu-lint.enable = true;
             actionlint.enable = true;
+            zizmor = {
+              enable = true;
+              args = [
+                "--config"
+                "${(pkgs.formats.yaml { }).generate "zizmor.yml" {
+                  rules.unpinned-uses.config.policies = {
+                    "Malix-Labs/*" = "ref-pin";
+                    "*" = "hash-pin";
+                  };
+                }}"
+              ];
+            };
             gitleaks.enable = true;
             editorconfig-checker = {
               enable = true;
