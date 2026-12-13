@@ -15,9 +15,20 @@ on:
         description: "Sync PR branch name (defaults to root-template or root-template-<name>)"
         type: string
         default: ""
+      app-client-id:
+        description: "Optional GitHub App Client ID (used with secrets.app-private-key)"
+        type: string
+        default: ""
     secrets:
       token:
         description: "Token with contents:write, pull-requests:write, and workflows:write (GitHub App token or PAT recommended)"
+        required: false
+      REMPLATE_TOKEN:
+        description: "Optional inherited PAT secret (picked up automatically with secrets: inherit)"
+        required: false
+      app-private-key:
+        description: "Optional GitHub App Private Key (used with inputs.app-client-id)"
+        required: false
 
 jobs:
   sync:
@@ -27,9 +38,20 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: "Mint GitHub App token"
+        id: app-token
+        if: ${{ inputs.app-client-id != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: "write"
+          permission-pull-requests: "write"
+          permission-workflows: "write"
+
       - uses: Malix-Labs/remplate@main
         with:
           template: ${{ inputs.template }}
           ref: ${{ inputs.ref }}
           branch: ${{ inputs.branch }}
-          token: ${{ secrets.token || github.token }}
+          token: ${{ steps.app-token.outputs.token || secrets.token || secrets.REMPLATE_TOKEN || github.token }}
