@@ -9,11 +9,12 @@
       inputs.nixpkgs-lib.follows = "nixpkgs";
     };
 
-    systems.url = "github:nix-systems/default";
-
-    git-hooks = {
-      url = "github:cachix/git-hooks.nix";
-      inputs.nixpkgs.follows = "nixpkgs";
+    template-nix = {
+      url = "github:Malix-Labs/Template-Nix";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        flake-parts.follows = "flake-parts";
+      };
     };
   };
 
@@ -31,10 +32,10 @@
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [
-        inputs.git-hooks.flakeModule
+        inputs.template-nix.flakeModules.default
+        inputs.template-nix.flakeModules.github-actions
+        inputs.template-nix.flakeModules.nushell
       ];
-
-      systems = import inputs.systems;
 
       perSystem =
         {
@@ -58,98 +59,7 @@
           } (lib.readFile ./scripts/main.nu);
         in
         {
-          pre-commit.settings.hooks = {
-            nixfmt.enable = true;
-            deadnix.enable = true;
-            statix.enable = true;
-            nufmt.enable = true;
-            nu-check.enable = true;
-            nu-lint.enable = true;
-            actionlint.enable = true;
-            zizmor = {
-              enable = true;
-              args = [
-                "--config"
-                "${(pkgs.formats.yaml { }).generate "zizmor.yml" {
-                  rules.unpinned-uses.config.policies = {
-                    "Malix-Labs/*" = "ref-pin";
-                    "*" = "hash-pin";
-                  };
-                }}"
-              ];
-            };
-            gitleaks.enable = true;
-            editorconfig-checker = {
-              enable = true;
-              excludes = [
-                "\\.lock$"
-                "^LICENSE\\.md$"
-                "\\.nix$"
-                "\\.nu$"
-              ];
-            };
-            rumdl = {
-              enable = true;
-              excludes = [
-                "^LICENSE\\.md$"
-                "^\\.github/.*"
-              ];
-              settings.configuration = {
-                global = {
-                  # git-hooks.nix passes --config from read-only /nix/store
-                  cache = false;
-                  disable = [
-                    "MD005" # rumdl counts tabs as 1 char here vs 4 cols in MD007
-                    "MD010"
-                    "MD013"
-                    "MD041"
-                    "MD077" # CommonMark expands tabs to 4 columns
-                  ];
-                };
-                MD007 = {
-                  # CommonMark expands tabs to 4 columns (1 tab per nesting level)
-                  indent = 4;
-                };
-                MD009 = {
-                  hard-break-style = "backslash";
-                };
-                MD024 = {
-                  siblings-only = true;
-                };
-                MD033 = {
-                  allowed-elements = [
-                    "a"
-                    "abbr"
-                    "br"
-                    "dd"
-                    "details"
-                    "div"
-                    "dl"
-                    "dt"
-                    "img"
-                    "ins"
-                    "kbd"
-                    "li"
-                    "mark"
-                    "ol"
-                    "p"
-                    "picture"
-                    "source"
-                    "sub"
-                    "summary"
-                    "sup"
-                    "table"
-                    "tbody"
-                    "td"
-                    "th"
-                    "thead"
-                    "tr"
-                    "ul"
-                  ];
-                };
-              };
-            };
-          };
+          templateNix.zizmor.policies."Malix-Labs/*" = "ref-pin";
 
           packages = {
             inherit remplate;
