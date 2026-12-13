@@ -39,7 +39,6 @@
 
       perSystem =
         {
-          config,
           pkgs,
           ...
         }:
@@ -59,7 +58,12 @@
           } (lib.readFile ./scripts/main.nu);
         in
         {
-          templateNix.zizmor.policies."Malix-Labs/*" = "ref-pin";
+          templateNix = {
+            zizmor.policies."Malix-Labs/*" = "ref-pin";
+            devShell.packages = with pkgs; [
+              git
+            ];
+          };
 
           packages = {
             inherit remplate;
@@ -80,15 +84,6 @@
                 HOME=$TMPDIR nu tests/main.nu
                 touch $out
               '';
-
-          devShells.default = pkgs.mkShell {
-            inputsFrom = [ config.pre-commit.devShell ];
-            packages = with pkgs; [
-              gh
-              git
-              nushell
-            ];
-          };
         };
     };
 }
