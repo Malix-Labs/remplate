@@ -57,29 +57,3 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 ```
 <!-- editorconfig-checker-enable -->
-
-### Broadcast from a Template Repository (push-triggered)
-
-Run inside your template repository to sync all downstream repositories immediately on push (mints a least-privilege per-repo token when `app-client-id` + `app-private-key` are passed, or accepts a PAT via `secrets.token`):
-
-<!-- editorconfig-checker-disable -->
-```yaml
-name: "Template Broadcast"
-
-on:
-  push:
-    branches:
-      - main
-      - "release/*"
-  workflow_dispatch:
-
-jobs:
-  broadcast:
-    if: ${{ github.event.repository.is_template }}
-    uses: Malix-Labs/remplate/.github/workflows/broadcast.yml@main
-    with:
-      app-client-id: ${{ vars.CLIENT_ID }}
-    secrets:
-      app-private-key: ${{ secrets.PRIVATE_KEY }}
-```
-<!-- editorconfig-checker-enable -->
