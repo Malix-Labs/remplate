@@ -33,7 +33,6 @@
     flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [
         inputs.template-nix.flakeModules.default
-        inputs.template-nix.flakeModules.github-actions
         inputs.template-nix.flakeModules.nushell
       ];
 
