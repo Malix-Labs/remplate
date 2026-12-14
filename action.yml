@@ -84,7 +84,7 @@ runs:
         token: ${{ inputs.token }}
 
     - if: ${{ steps.preflight.outputs.skip != 'true' && inputs.install-nix == 'true' }}
-      uses: DeterminateSystems/nix-installer-action@v22
+      uses: DeterminateSystems/nix-installer-action@v23
 
     - name: "Sync template and open PR"
       id: sync
