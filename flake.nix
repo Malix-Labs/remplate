@@ -58,12 +58,9 @@
           } (lib.readFile ./scripts/main.nu);
         in
         {
-          templateNix = {
-            zizmor.policies."Malix-Labs/*" = "ref-pin";
-            devShell.packages = with pkgs; [
-              git
-            ];
-          };
+          templateNix.devShell.packages = with pkgs; [
+            git
+          ];
 
           packages = {
             inherit remplate;
