@@ -32,6 +32,52 @@ def gh-run [dir: string, ...args: string] {
     $res.stdout | str trim
 }
 
+# Forge-specific URL extraction (currently GitHub only). Add other forges (e.g. GitLab, Forgejo/Codeberg)
+# here and in `format-pr-body` when making PR formatting forge-agnostic.
+def github-repo-slug [url: string] {
+    let trimmed = $url | str trim --right --char "/" | str replace --regex '\.git$' ""
+    let parsed = (
+        $trimmed
+        | parse --regex '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$'
+    )
+    if ($parsed | is-empty) {
+        null
+    } else {
+        $parsed.0.capture0
+    }
+}
+
+def format-pr-body [
+    tpl_url: string
+    resolved_ref: string
+    mode: string
+    from_label: string
+    short_target: string
+] {
+    let slug = (github-repo-slug $tpl_url)
+    if $slug == null {
+        return $"Syncs upstream template updates from `($tpl_url)@($resolved_ref)` \(`($short_target)`\).\n\n- **Mode**: `($mode)`\n- **From**: `($from_label)`\n- **To**: `($short_target)`"
+    }
+
+    # Emit bare GitHub URLs instead of Markdown hyperlinks: GitHub auto-renders them as styled
+    # chips (repo@rev, short SHAs, compare links). Non-GitHub URLs fall back to backticks above.
+    let base_url = $"https://github.com/($slug)"
+    let ref_link = $"($base_url)/tree/($resolved_ref)"
+    let to_link = $"($base_url)/commit/($short_target)"
+    let from_md = if $from_label == "initial" {
+        "`initial`"
+    } else {
+        $"($base_url)/commit/($from_label)"
+    }
+    let rev_link = if $from_label == "initial" {
+        $to_link
+    } else {
+        $"($base_url)/compare/($from_label)...($short_target)"
+    }
+
+    $"Syncs upstream template updates from ($ref_link) \(($rev_link)\).\n\n- **Mode**: `($mode)`\n- **From**: ($from_md)\n- **To**: ($to_link)"
+}
+
 def push-and-pr [
     dir: string
     branch: string
@@ -92,7 +138,7 @@ def push-and-pr [
     }
 
     let title = $"chore\(template\): sync ($tpl_url)@($resolved_ref) \(($short_target)\)"
-    let body = $"Syncs upstream template updates from `($tpl_url)@($resolved_ref)` \(`($short_target)`\).\n\n- **Mode**: `($mode)`\n- **From**: `($from_label)`\n- **To**: `($short_target)`"
+    let body = (format-pr-body $tpl_url $resolved_ref $mode $from_label $short_target)
     let existing = (
         gh-run $dir "pr" "list" "--head" $branch "--base" $base "--state" "open" "--json" "number,url"
         | from json
