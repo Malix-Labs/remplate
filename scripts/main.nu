@@ -45,8 +45,22 @@ def push-and-pr [
     short_target: string
     create_pr: bool
 ] {
-    git-try $dir "fetch" "origin" $branch | ignore
-    let push_res = (git-try $dir "push" "origin" $branch "--force-with-lease")
+    (git-try
+        $dir
+        "fetch"
+        "origin"
+        $"+refs/heads/($branch):refs/remotes/origin/($branch)"
+    ) | ignore
+    let push_res = (
+        (git-try
+            $dir
+            "push"
+            "origin"
+            $branch
+            "--force-with-lease"
+            "--no-force-if-includes"
+        )
+    )
     if $push_res.exit_code != 0 {
         let stderr = $push_res.stderr | str trim
         if $stderr =~ 'without .?workflows.? permission' {
