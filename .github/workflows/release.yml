@@ -30,21 +30,6 @@ jobs:
       - uses: Malix-Labs/CIX/.github/actions/nix-setup@main
       - name: "Bump version, update changelog, and publish release"
         run: |
-          nix develop --command bash -euo pipefail -c '
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-            if ! cog bump --auto --dry-run >/dev/null 2>&1; then
-              echo "No releasable commits since latest tag; skipping release."
-              exit 0
-            fi
-
-            cog bump --auto --skip-ci
-            tag=$(git describe --tags --abbrev=0)
-            git push origin HEAD:main --follow-tags
-
-            notes=$(mktemp)
-            trap "rm -f \"$notes\"" EXIT
-            git-cliff --latest --strip header > "$notes"
-            gh release create "$tag" --notes-file "$notes"
-          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          nix run github:Malix-Labs/CIX#release
