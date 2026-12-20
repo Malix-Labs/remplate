@@ -284,6 +284,36 @@ def main [] {
             "Primary template still at v3"
         )
 
+        print "Test 4: --push pushes to origin and --repo validates flags"
+        let bare = $tmp | path join "child1-origin.git"
+        git-in $tmp "init" "--bare" $bare | ignore
+        git-in $child1 "remote" "add" "origin" $bare | ignore
+        git-in $child1 "push" "origin" "main" | ignore
+
+        "v5\n" | save --force ($tpl | path join "shared.txt")
+        git-in $tpl "add" "-A" | ignore
+        git-in $tpl "commit" "-m" "T5: bump shared to v5" | ignore
+        let push_plan = (run-remplate $script $tpl "--dir" $child1 "--push")
+        assert-eq $push_plan.up_to_date false "T5 detected update"
+        (assert-eq
+            (git-in $bare "rev-parse" "--short=7" "refs/heads/root-template")
+            $push_plan.commit
+            "--push updated origin root-template"
+        )
+
+        let bad_repo = do { ^nu $script $tpl "--repo" "owner/repo" } | complete
+        (assert-eq
+            ($bad_repo.exit_code != 0)
+            true
+            "--repo requires --push, --pr, or --dry-run"
+        )
+        let conflict = do { ^nu $script $tpl "--repo" "owner/repo" "--dir" $child1 "--push" } | complete
+        (assert-eq
+            ($conflict.exit_code != 0)
+            true
+            "--repo and --dir conflict"
+        )
+
         print "All remplate unit tests passed!"
     } catch {|err|
         rm -rf $tmp

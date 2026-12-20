@@ -23,6 +23,97 @@ def git-try [dir: string, ...args: string] {
     do { ^git -C $dir ...$args } | complete
 }
 
+def gh-run [dir: string, ...args: string] {
+    cd $dir
+    let res = do { ^gh ...$args } | complete
+    if $res.exit_code != 0 {
+        error make {msg: $"gh ($args | str join ' ') failed: ($res.stderr | str trim)"}
+    }
+    $res.stdout | str trim
+}
+
+def push-and-pr [
+    dir: string
+    branch: string
+    base: string
+    parent: string
+    commit: string
+    tpl_url: string
+    resolved_ref: string
+    mode: string
+    from_label: string
+    short_target: string
+    create_pr: bool
+] {
+    git-try $dir "fetch" "origin" $branch | ignore
+    let push_res = (git-try $dir "push" "origin" $branch "--force-with-lease")
+    if $push_res.exit_code != 0 {
+        let stderr = $push_res.stderr | str trim
+        if $stderr =~ 'without .?workflows.? permission' {
+            let wf_files = (
+                git-run $dir "diff" "--name-only" $parent $commit "--" ".github/workflows"
+                | lines
+                | where {|f| $f != "" }
+            )
+            let wf_section = if ($wf_files | is-empty) {
+                ""
+            } else {
+                $"\nWorkflow files changed in this sync:\n($wf_files | each {|f| $'- `($f)`' } | str join "\n")\n"
+            }
+            let gh_repo = $env.GITHUB_REPOSITORY? | default ""
+            let action_repo = $env.GITHUB_ACTION_REPOSITORY? | default "Malix-Labs/remplate"
+            let rerun_hint = if $gh_repo != "" {
+                $"\nRe-run locally with:\n\n```sh\nnix run github:($action_repo) -- --pr --repo ($gh_repo) --ref ($resolved_ref) --branch ($branch) ($tpl_url)\n```\n"
+            } else {
+                "\nRe-run locally with credentials that have `workflows` permission.\n"
+            }
+            let msg = $"Push rejected because the token lacks `workflows` permission.\n\n($stderr)\n($wf_section)($rerun_hint)\nPermanent fix: configure a GitHub App \(`app-client-id` + `secrets.app-private-key`\) or a PAT \(`secrets.REMPLATE_TOKEN`\) with `contents: write`, `pull-requests: write`, and `workflows: write`."
+            return {pr_url: null, pr_action: null, error: $msg}
+        }
+        error make {msg: $"git push origin ($branch) --force-with-lease failed: ($stderr)"}
+    }
+
+    if not $create_pr {
+        return {pr_url: null, pr_action: null, error: null}
+    }
+
+    let title = $"chore\(template\): sync ($tpl_url)@($resolved_ref) \(($short_target)\)"
+    let body = $"Syncs upstream template updates from `($tpl_url)@($resolved_ref)` \(`($short_target)`\).\n\n- **Mode**: `($mode)`\n- **From**: `($from_label)`\n- **To**: `($short_target)`"
+    let existing = (
+        gh-run $dir "pr" "list" "--head" $branch "--base" $base "--state" "open" "--json" "number,url"
+        | from json
+    )
+    if not ($existing | is-empty) {
+        let pr = $existing.0
+        (gh-run
+            $dir
+            "pr"
+            "edit"
+            ($pr.number | into string)
+            "--title"
+            $title
+            "--body"
+            $body
+        ) | ignore
+        {pr_url: $pr.url, pr_action: "updated", error: null}
+    } else {
+        let url = (gh-run
+            $dir
+            "pr"
+            "create"
+            "--base"
+            $base
+            "--head"
+            $branch
+            "--title"
+            $title
+            "--body"
+            $body
+        )
+        {pr_url: $url, pr_action: "opened", error: null}
+    }
+}
+
 def short-sha [sha: string] {
     $sha | str substring 0..<7
 }
@@ -161,8 +252,78 @@ export def main [
 	--branch: string = "" # Local sync branch (defaults to root-template or root-template-<name>)
 	--base: string = "" # Target branch in this repository (defaults to current branch)
 	--trailer: string = "" # Optional extra commit trailer (e.g. "Co-authored-by: Name <email>")
-	--dry-run # Print sync plan as JSON without modifying git refs
+	--repo: string = "" # GitHub repository (owner/repo) to clone into a temp dir and sync
+	--push # Push the sync branch to origin with --force-with-lease
+	--pr # Push and open/update a GitHub Pull Request (implies --push)
+	--dry-run # Print sync plan as JSON without modifying git refs or pushing
 	--dir: string = "." # Path to target git repository
+] {
+    let do_push = ($push or $pr)
+    if ($repo != "") and (not $do_push) and (not $dry_run) {
+        error make {
+            msg: "--repo requires --push, --pr, or --dry-run (otherwise the temp clone would be discarded)."
+        }
+    }
+    if ($repo != "") and ($dir != ".") {
+        error make {msg: "Cannot specify both --repo and --dir."}
+    }
+
+    let tmp_clone = if $repo != "" {
+        ^mktemp -d | str trim
+    } else {
+        ""
+    }
+    let work_dir = if $repo != "" {
+        $tmp_clone | path join "repo"
+    } else {
+        $dir
+    }
+
+    try {
+        if $repo != "" {
+            let clone_res = do { ^gh repo clone $repo $work_dir } | complete
+            if $clone_res.exit_code != 0 {
+                error make {
+                    msg: $"gh repo clone ($repo) failed: ($clone_res.stderr | str trim)"
+                }
+            }
+        }
+        let err_msg = (sync-repo
+            $work_dir
+            ($template | default "")
+            $ref
+            $branch
+            $base
+            $trailer
+            $do_push
+            $pr
+            $dry_run
+        )
+        if $tmp_clone != "" {
+            rm -rf $tmp_clone
+        }
+        if $err_msg != null {
+            print --stderr $err_msg
+            exit 1
+        }
+    } catch {|err|
+        if $tmp_clone != "" {
+            rm -rf $tmp_clone
+        }
+        error make $err
+    }
+}
+
+def sync-repo [
+    dir: string
+    tpl_arg: string
+    ref: string
+    branch: string
+    base: string
+    trailer: string
+    do_push: bool
+    create_pr: bool
+    dry_run: bool
 ] {
     let target_base = if $base != "" {
         $base
@@ -170,7 +331,6 @@ export def main [
         git-run $dir "rev-parse" "--abbrev-ref" "HEAD"
     }
 
-    let tpl_arg = $template | default ""
     let last_sync = (find-last-sync $dir $target_base $tpl_arg)
 
     mut last_rev = $last_sync.rev? | default ""
@@ -298,7 +458,7 @@ export def main [
         if $dry_run or ($last_rev == $target_rev) {
             cleanup-remplate-refs $dir
             print ($plan | to json)
-            return
+            return null
         }
 
         let new_tree = if $mode == "template-root" {
@@ -343,7 +503,36 @@ export def main [
         ) | ignore
         cleanup-remplate-refs $dir
 
-        print ($plan | insert commit (short-sha $new_commit) | to json)
+        let output = $plan | insert commit (short-sha $new_commit)
+        let pr_result = if $do_push {
+            let from_label = if $last_rev == "" { "initial" } else { short-sha $last_rev }
+            (push-and-pr
+                $dir
+                $resolved_branch
+                $target_base
+                $parent
+                $new_commit
+                $tpl_url
+                $resolved_ref
+                $mode
+                $from_label
+                $short_target
+                $create_pr
+            )
+        } else {
+            {pr_url: null, pr_action: null, error: null}
+        }
+        if $pr_result.error != null {
+            return $pr_result.error
+        }
+        let output = if $pr_result.pr_url != null {
+            $output | insert pr_url $pr_result.pr_url | insert pr_action $pr_result.pr_action
+        } else {
+            $output
+        }
+
+        print ($output | to json)
+        null
     } catch {|err|
         cleanup-remplate-refs $dir
         error make $err

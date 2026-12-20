@@ -51,6 +51,7 @@
               ":"
               (lib.makeBinPath [
                 pkgs.coreutils
+                pkgs.gh
                 pkgs.git
               ])
             ];

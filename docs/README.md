@@ -12,7 +12,15 @@ nix run github:Malix-Labs/remplate -- https://github.com/<OWNER>/<TEMPLATE>.git
 
 Creates or updates `root-template` (or `root-template-<name>` for adopted/additional templates) with a single-parent squashed snapshot commit (preserving single-root history), and prints the sync plan as JSON.
 
+Pass `--push` to push the sync branch to `origin` (`--force-with-lease`), or `--pr` (implies `--push`) to also open/update the pull request via `gh`. Pass `--repo <OWNER>/<REPO>` to clone into a temporary directory and run without an existing local clone:
+
+```sh
+nix run github:Malix-Labs/remplate -- --pr --repo <OWNER>/<REPO> --ref <REF> --branch <BRANCH> https://github.com/<OWNER>/<TEMPLATE>.git
+```
+
 ### Reusable GitHub Workflow
+
+> **Note:** GitHub's default `GITHUB_TOKEN` cannot create or update files under `.github/workflows/`. When an upstream template updates workflow files, pass either a GitHub App (`app-client-id` + `secrets.app-private-key`) or a PAT (`secrets.REMPLATE_TOKEN`) with `contents: write`, `pull-requests: write`, and `workflows: write`. Otherwise the job fails with a copy-pasteable local `--pr --repo` command in the job summary.
 
 <!-- editorconfig-checker-disable -->
 ```yaml

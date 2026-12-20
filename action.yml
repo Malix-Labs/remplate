@@ -105,7 +105,7 @@ runs:
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-        args=()
+        args=(--pr)
         [ -n "$TPL_BRANCH" ] && args+=(--branch "$TPL_BRANCH")
         [ -n "$TPL_REF" ] && args+=(--ref "$TPL_REF")
         if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$ACTOR" ]; then
@@ -114,40 +114,33 @@ runs:
         fi
         args+=("$TPL_URL")
 
-        plan=$(nix run "$ACTION_PATH" -- "${args[@]}")
+        err_file=$(mktemp)
+        trap 'rm -f "$err_file"' EXIT
+        if ! plan=$(nix run "$ACTION_PATH" -- "${args[@]}" 2>"$err_file"); then
+          err_text=$(cat "$err_file")
+          printf '%s\n' "$err_text" >&2
+          if printf '%s' "$err_text" | grep -qE "without .?workflows.? permission"; then
+            echo "::error::Push rejected because the token lacks \`workflows\` permission. See job summary for the local re-run command."
+            {
+              echo "## Remplate Sync Summary"
+              echo ""
+              printf '%s\n' "$err_text"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 1
+        fi
         echo "$plan"
 
-        IFS=$'\t' read -r up_to_date branch base tpl ref parent from_rev to_rev mode commit < <(
-          printf '%s' "$plan" | jq -r '[.up_to_date, .branch, .base, .template, .ref, .parent, (.from_rev // "initial"), .to_rev, .mode, (.commit // "")] | @tsv'
+        IFS=$'\t' read -r up_to_date branch base tpl ref parent from_rev to_rev mode commit pr_url pr_action < <(
+          printf '%s' "$plan" | jq -r '[.up_to_date, .branch, .base, .template, .ref, .parent, (.from_rev // "initial"), .to_rev, .mode, (.commit // ""), (.pr_url // ""), (.pr_action // "")] | @tsv'
         )
 
-        pr_url=""
         status="Up to date"
-
         if [ "$up_to_date" != "true" ]; then
-          git fetch origin "$branch" 2>/dev/null || true
-          git push origin "$branch" --force-with-lease
-
-          title="chore(template): sync ${tpl}@${ref} (${to_rev})"
-          body=$(cat <<EOF
-        Syncs upstream template updates from \`${tpl}@${ref}\` (\`${to_rev}\`).
-
-        - **Mode**: \`${mode}\`
-        - **From**: \`${from_rev}\`
-        - **To**: \`${to_rev}\`
-        EOF
-          )
-
-          IFS=$'\t' read -r pr_num pr_url < <(
-            gh pr list --head "$branch" --base "$base" --state open --json number,url --jq '(.[0] // {}) | [(.number // ""), (.url // "")] | @tsv'
-          )
-          if [ -n "$pr_num" ]; then
-            gh pr edit "$pr_num" --title "$title" --body "$body"
-            status="Updated <${pr_url}>"
-          else
-            pr_url=$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$body")
-            status="Opened <${pr_url}>"
-          fi
+          case "$pr_action" in
+            updated) status="Updated <${pr_url}>" ;;
+            opened)  status="Opened <${pr_url}>" ;;
+          esac
         fi
 
         {
