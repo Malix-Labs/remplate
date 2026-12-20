@@ -50,7 +50,7 @@ jobs:
           permission-pull-requests: "write"
           permission-workflows: "write"
 
-      - uses: Malix-Labs/remplate@main
+      - uses: $/
         with:
           template: ${{ inputs.template }}
           ref: ${{ inputs.ref }}
