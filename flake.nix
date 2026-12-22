@@ -58,9 +58,12 @@
           } (lib.readFile ./scripts/main.nu);
         in
         {
-          templateNix.devShell.packages = with pkgs; [
-            git
-          ];
+          templateNix = {
+            devShell.packages = with pkgs; [
+              git
+            ];
+            release.enable = true;
+          };
 
           packages = {
             inherit remplate;

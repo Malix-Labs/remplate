@@ -7,29 +7,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: "release"
+  group: "release-caller"
   cancel-in-progress: false
 
 permissions: {}
 
 jobs:
   release:
-    name: "Release"
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
     permissions:
-      contents: write # arbitre ignore=excessive-permissions
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GITHUB_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: true # arbitre ignore=artipacked
-      - uses: Malix-Labs/CIX/.github/actions/nix-setup@main
-      - name: "Bump version, update changelog, and publish release"
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          nix run github:Malix-Labs/CIX#release
+      contents: write
+    uses: Malix-Labs/CIX/.github/workflows/release.yml@v0.3.1
