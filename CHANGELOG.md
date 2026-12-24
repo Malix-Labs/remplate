@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0] - 2026-12-24
+
+### Features
+
+- add --exclude option to skip specified paths during sync (<https://github.com/Malix-Labs/remplate/commit/d213d4c70c4367f445b391ce03f1163acced29c0>)
+
 ## [0.1.0] - 2026-12-20
 
 ### Bug Fixes
