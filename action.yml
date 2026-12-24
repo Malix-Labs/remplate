@@ -14,6 +14,10 @@ inputs:
     description: "Sync PR branch name (defaults to root-template or root-template-<name>)"
     required: false
     default: ""
+  exclude:
+    description: "Comma- or newline-separated paths (files or directories) to leave untouched during sync"
+    required: false
+    default: ""
   token:
     description: "Token with contents:write, pull-requests:write, and workflows:write (GitHub App token or PAT recommended)"
     required: false
@@ -97,6 +101,7 @@ runs:
         TPL_URL: ${{ steps.preflight.outputs.template-url }}
         TPL_REF: ${{ inputs.ref }}
         TPL_BRANCH: ${{ inputs.branch }}
+        TPL_EXCLUDE: ${{ inputs.exclude }}
         ACTOR: ${{ github.actor }}
         EVENT_NAME: ${{ github.event_name }}
       run: |
@@ -108,6 +113,7 @@ runs:
         args=(--pr)
         [ -n "$TPL_BRANCH" ] && args+=(--branch "$TPL_BRANCH")
         [ -n "$TPL_REF" ] && args+=(--ref "$TPL_REF")
+        [ -n "$TPL_EXCLUDE" ] && args+=(--exclude "$TPL_EXCLUDE")
         if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$ACTOR" ]; then
           author=$(gh api "/users/$ACTOR" --jq '(.name // .login) + " <" + (.email // ((.id | tostring) + "+" + .login + "@users.noreply.github.com")) + ">"' || true)
           [ -n "$author" ] && args+=(--trailer "Co-authored-by: ${author}")

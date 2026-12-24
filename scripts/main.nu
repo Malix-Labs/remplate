@@ -207,11 +207,26 @@ def cleanup-remplate-refs [dir: string] {
     }
 }
 
+def is-excluded [path: string, excludes: list<string>] {
+    $excludes | any {|pat|
+        let norm = $pat | str trim --right --char "/"
+        ($path == $norm) or ($path | str starts-with $"($norm)/")
+    }
+}
+
+def parse-excludes [raw: string] {
+    $raw
+    | split row --regex '[\n,]'
+    | each {|p| $p | str trim }
+    | where {|p| $p != "" }
+}
+
 def build-overlay-tree [
     dir: string
     base_tree: string
     target_tree: string
     last_rev: string
+    excludes: list<string> = []
 ] {
     let tmp_dir = (^mktemp -d | str trim)
     let tmp_idx = $tmp_dir | path join "index"
@@ -225,7 +240,7 @@ def build-overlay-tree [
 					let deleted = (
 						git-run $dir "diff" "--name-only" "--diff-filter=D" $last_rev $target_tree
 						| lines
-						| where {|p| $p != "" }
+						| where {|p| ($p != "") and (not (is-excluded $p $excludes)) }
 					)
 					for path in $deleted {
 						git-try $dir "update-index" "--force-remove" $path | ignore
@@ -234,7 +249,7 @@ def build-overlay-tree [
 					let changed = (
 						git-run $dir "diff" "--name-only" "--diff-filter=ACMRT" $last_rev $target_tree
 						| lines
-						| where {|p| $p != "" }
+						| where {|p| ($p != "") and (not (is-excluded $p $excludes)) }
 					)
 					if not ($changed | is-empty) {
 						let entries = (git-run $dir "ls-tree" "-r" $target_tree "--" ...$changed)
@@ -243,7 +258,19 @@ def build-overlay-tree [
 						}
 					}
 				} else {
-					let entries = (git-run $dir "ls-tree" "-r" $target_tree)
+					let entries = (
+						git-run $dir "ls-tree" "-r" $target_tree
+						| lines
+						| where {|line|
+							if $line == "" {
+								false
+							} else {
+								let p = $line | split row "\t" | last
+								not (is-excluded $p $excludes)
+							}
+						}
+						| str join "\n"
+					)
 					if $entries != "" {
 						git-run-stdin $dir $entries "update-index" "--index-info" | ignore
 					}
@@ -311,6 +338,7 @@ export def main [
 	--ref: string = "" # Upstream branch (auto-detected when omitted)
 	--branch: string = "" # Local sync branch (defaults to root-template or root-template-<name>)
 	--base: string = "" # Target branch in this repository (defaults to current branch)
+	--exclude: string = "" # Comma- or newline-separated paths (files or directories) to leave untouched
 	--trailer: string = "" # Optional extra commit trailer (e.g. "Co-authored-by: Name <email>")
 	--repo: string = "" # GitHub repository (owner/repo) to clone into a temp dir and sync
 	--push # Push the sync branch to origin with --force-with-lease
@@ -354,6 +382,7 @@ export def main [
             $ref
             $branch
             $base
+            $exclude
             $trailer
             $do_push
             $pr
@@ -380,6 +409,7 @@ def sync-repo [
     ref: string
     branch: string
     base: string
+    exclude: string
     trailer: string
     do_push: bool
     create_pr: bool
@@ -521,7 +551,8 @@ def sync-repo [
             return null
         }
 
-        let new_tree = if $mode == "template-root" {
+        let excludes = (parse-excludes $exclude)
+        let new_tree = if ($mode == "template-root") and ($excludes | is-empty) {
             $target_tree
         } else {
             let parent_tree = (git-run $dir "rev-parse" $"($parent)^{tree}")
@@ -529,7 +560,8 @@ def sync-repo [
                 $dir
                 $parent_tree
                 $target_tree
-                $last_rev
+                (if $mode == "template-root" { "" } else { $last_rev })
+                $excludes
             )
         }
 
