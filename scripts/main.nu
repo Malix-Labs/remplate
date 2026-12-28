@@ -227,6 +227,7 @@ def build-overlay-tree [
     target_tree: string
     last_rev: string
     excludes: list<string> = []
+    target_base_tree: string = ""
 ] {
     let tmp_dir = (^mktemp -d | str trim)
     let tmp_idx = $tmp_dir | path join "index"
@@ -257,7 +258,7 @@ def build-overlay-tree [
 							git-run-stdin $dir $entries "update-index" "--index-info" | ignore
 						}
 					}
-				} else {
+				} else if $base_tree != $target_tree {
 					let entries = (
 						git-run $dir "ls-tree" "-r" $target_tree
 						| lines
@@ -273,6 +274,34 @@ def build-overlay-tree [
 					)
 					if $entries != "" {
 						git-run-stdin $dir $entries "update-index" "--index-info" | ignore
+					}
+				}
+
+				if (not ($excludes | is-empty)) and ($target_base_tree != "") {
+					let existing_excluded = (
+						git-run $dir "ls-files"
+						| lines
+						| where {|p| ($p != "") and (is-excluded $p $excludes) }
+					)
+					for path in $existing_excluded {
+						git-try $dir "update-index" "--force-remove" $path | ignore
+					}
+
+					let kept_entries = (
+						git-run $dir "ls-tree" "-r" $target_base_tree
+						| lines
+						| where {|line|
+							if $line == "" {
+								false
+							} else {
+								let p = $line | split row "\t" | last
+								is-excluded $p $excludes
+							}
+						}
+						| str join "\n"
+					)
+					if $kept_entries != "" {
+						git-run-stdin $dir $kept_entries "update-index" "--index-info" | ignore
 					}
 				}
 
@@ -555,13 +584,19 @@ def sync-repo [
         let new_tree = if ($mode == "template-root") and ($excludes | is-empty) {
             $target_tree
         } else {
-            let parent_tree = (git-run $dir "rev-parse" $"($parent)^{tree}")
+            let base_tree = if $mode == "template-root" {
+                $target_tree
+            } else {
+                git-run $dir "rev-parse" $"($parent)^{tree}"
+            }
+            let target_base_tree = (git-run $dir "rev-parse" $"($target_base)^{tree}")
             (build-overlay-tree
                 $dir
-                $parent_tree
+                $base_tree
                 $target_tree
                 (if $mode == "template-root" { "" } else { $last_rev })
                 $excludes
+                $target_base_tree
             )
         }
 

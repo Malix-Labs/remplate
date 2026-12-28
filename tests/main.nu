@@ -314,6 +314,52 @@ def main [] {
             "--repo and --dir conflict"
         )
 
+        print "Test 5: --exclude keeps excluded paths identical to target base (main)"
+        mkdir ($child1 | path join ".github/workflows")
+        "custom-ci\n" | save --force ($child1 | path join ".github/workflows/ci.yml")
+        "extra-wf\n" | save --force ($child1 | path join ".github/workflows/extra.yml")
+        git-in $child1 "add" "-A" | ignore
+        git-in $child1 "commit" "-m" "child: customize workflows" | ignore
+
+        mkdir ($tpl | path join ".github/workflows")
+        "tpl-ci-v6\n" | save --force ($tpl | path join ".github/workflows/ci.yml")
+        "v6\n" | save --force ($tpl | path join "shared.txt")
+        git-in $tpl "add" "-A" | ignore
+        git-in $tpl "commit" "-m" "T6: update shared and workflow" | ignore
+
+        let excl_plan = (
+            (run-remplate
+                $script
+                $tpl
+                "--dir"
+                $child1
+                "--exclude"
+                ".github/workflows"
+            )
+        )
+        assert-eq $excl_plan.up_to_date false "T6 detected update"
+        (assert-eq
+            (git-in $child1 "diff" "--name-only" "main" "root-template" "--" ".github/workflows")
+            ""
+            "--exclude keeps .github/workflows identical to main"
+        )
+        git-in $child1 "merge" "--no-edit" "root-template" | ignore
+        (assert-eq
+            (open --raw ($child1 | path join "shared.txt") | str trim)
+            "v6"
+            "Non-excluded file updated via merge"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join ".github/workflows/ci.yml") | str trim)
+            "custom-ci"
+            "Excluded workflow preserved on merge"
+        )
+        (assert-eq
+            (open --raw ($child1 | path join ".github/workflows/extra.yml") | str trim)
+            "extra-wf"
+            "Repo-only workflow under excluded dir preserved"
+        )
+
         print "All remplate unit tests passed!"
     } catch {|err|
         rm -rf $tmp
