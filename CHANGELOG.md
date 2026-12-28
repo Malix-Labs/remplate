@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1] - 2026-12-28
+
+### Bug Fixes
+
+- take excluded paths from target base so workflows match main (<https://github.com/Malix-Labs/remplate/commit/98d393d2c8cae02e468393b7824d322e15e61bf5>)
+
 ## [0.2.0] - 2026-12-24
 
 ### Features
