@@ -207,6 +207,108 @@ def cleanup-remplate-refs [dir: string] {
     }
 }
 
+const CONFIG_PATH = ".config/remplate.toml"
+
+const CONFIG_KEYS = [
+    "template"
+    "ref"
+    "branch"
+    "base"
+    "trailer"
+    "exclude"
+]
+
+def empty-config [] {
+    {
+        template: ""
+        ref: ""
+        branch: ""
+        base: ""
+        trailer: ""
+        exclude: []
+    }
+}
+
+def load-config [dir: string, target_base: string] {
+    let res = git-try $dir "show" $"($target_base):($CONFIG_PATH)"
+    if $res.exit_code != 0 {
+        return (empty-config)
+    }
+
+    let raw = try {
+        $res.stdout | from toml
+    } catch {|err|
+        error make {msg: $"Invalid TOML in ($CONFIG_PATH): ($err.msg)"}
+    }
+
+    if ($raw | describe) !~ '^record' {
+        error make {msg: $"($CONFIG_PATH) must be a TOML table."}
+    }
+
+    let unknown = $raw | columns | where {|k| $k not-in $CONFIG_KEYS }
+    if not ($unknown | is-empty) {
+        error make {msg: $"Unknown key\(s\) in ($CONFIG_PATH): ($unknown | str join ', ')"}
+    }
+
+    for key in ["template", "ref", "branch", "base", "trailer"] {
+        if $key in $raw {
+            let val = $raw | get $key
+            if ($val | describe) != "string" {
+                error make {msg: $"($CONFIG_PATH): '($key)' must be a string."}
+            }
+        }
+    }
+
+    let exclude_list = if "exclude" in $raw {
+        let val = $raw | get "exclude"
+        if ($val | describe) !~ '^(list|table)' {
+            error make {msg: $"($CONFIG_PATH): 'exclude' must be a list of strings."}
+        }
+        $val | each {|item|
+            if ($item | describe) != "string" {
+                error make {msg: $"($CONFIG_PATH): 'exclude' entries must be strings."}
+            }
+            $item | str trim
+        } | where {|p| $p != "" }
+    } else {
+        []
+    }
+
+    {
+        template: (
+            $raw
+            | get -o "template"
+            | default ""
+            | str trim
+        )
+        ref: (
+            $raw
+            | get -o "ref"
+            | default ""
+            | str trim
+        )
+        branch: (
+            $raw
+            | get -o "branch"
+            | default ""
+            | str trim
+        )
+        base: (
+            $raw
+            | get -o "base"
+            | default ""
+            | str trim
+        )
+        trailer: (
+            $raw
+            | get -o "trailer"
+            | default ""
+            | str trim
+        )
+        exclude: $exclude_list
+    }
+}
+
 def is-excluded [path: string, excludes: list<string>] {
     $excludes | any {|pat|
         let norm = $pat | str trim --right --char "/"
@@ -444,20 +546,34 @@ def sync-repo [
     create_pr: bool
     dry_run: bool
 ] {
-    let target_base = if $base != "" {
+    let head_base = if $base != "" {
         $base
     } else {
         git-run $dir "rev-parse" "--abbrev-ref" "HEAD"
     }
 
-    let last_sync = (find-last-sync $dir $target_base $tpl_arg)
+    let cfg = (load-config $dir $head_base)
+    let target_base = if $base != "" {
+        $base
+    } else if $cfg.base != "" {
+        $cfg.base
+    } else {
+        $head_base
+    }
+
+    let effective_tpl_arg = if $tpl_arg != "" { $tpl_arg } else { $cfg.template }
+    let effective_ref = if $ref != "" { $ref } else { $cfg.ref }
+    let effective_branch = if $branch != "" { $branch } else { $cfg.branch }
+    let effective_trailer = if $trailer != "" { $trailer } else { $cfg.trailer }
+
+    let last_sync = (find-last-sync $dir $target_base $effective_tpl_arg)
 
     mut last_rev = $last_sync.rev? | default ""
     let last_repo = $last_sync.repo? | default ""
     let last_ref = $last_sync.ref? | default ""
     let last_mode = $last_sync.mode? | default ""
 
-    let tpl_url = if $tpl_arg != "" { $tpl_arg } else { $last_repo }
+    let tpl_url = if $effective_tpl_arg != "" { $effective_tpl_arg } else { $last_repo }
     if $tpl_url == "" {
         error make {
             msg: "No upstream template specified and no previous Template-Repo trailer found."
@@ -465,7 +581,7 @@ def sync-repo [
     }
 
     cleanup-remplate-refs $dir
-    let ref_hint = if $ref != "" { $ref } else { $last_ref }
+    let ref_hint = if $effective_ref != "" { $effective_ref } else { $last_ref }
 
     try {
         if $ref_hint != "" {
@@ -550,8 +666,8 @@ def sync-repo [
         }
 
         let slug = (template-slug $tpl_url)
-        let resolved_branch = if $branch != "" {
-            $branch
+        let resolved_branch = if $effective_branch != "" {
+            $effective_branch
         } else if ($mode == "template-root") or ($slug == "") {
             "root-template"
         } else {
@@ -580,7 +696,10 @@ def sync-repo [
             return null
         }
 
-        let excludes = (parse-excludes $exclude)
+        let excludes = ([
+            ...$cfg.exclude
+            ...(parse-excludes $exclude)
+        ] | uniq)
         let new_tree = if ($mode == "template-root") and ($excludes | is-empty) {
             $target_tree
         } else {
@@ -600,7 +719,7 @@ def sync-repo [
             )
         }
 
-        let extra_trailer = if $trailer != "" { $"($trailer)\n" } else { "" }
+        let extra_trailer = if $effective_trailer != "" { $"($effective_trailer)\n" } else { "" }
         let commit_msg = $"chore\(template\): sync ($tpl_url)@($resolved_ref) \(($short_target)\)\n\nTemplate-Repo: ($tpl_url)\nTemplate-Ref: ($resolved_ref)\nTemplate-Rev: ($target_rev)\nTemplate-Mode: ($mode)\n($extra_trailer)"
 
         let gpgsign = (git-try $dir "config" "--type=bool" "commit.gpgsign")
