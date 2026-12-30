@@ -360,6 +360,88 @@ def main [] {
             "Repo-only workflow under excluded dir preserved"
         )
 
+        print "Test 6: .config/remplate.toml provides SSoT defaults and merges excludes with --exclude"
+        mkdir ($child1 | path join ".config")
+        [
+            'branch = "cfg-sync"'
+            'trailer = "Co-authored-by: Config Bot <cfg@example.com>"'
+            'exclude = [".github/workflows"]'
+        ] | str join "\n" | save --force ($child1 | path join ".config/remplate.toml")
+        "keep-local\n" | save --force ($child1 | path join "keep.txt")
+        git-in $child1 "add" "-A" | ignore
+        git-in $child1 "commit" "-m" "child: add .config/remplate.toml" | ignore
+
+        "tpl-ci-v7\n" | save --force ($tpl | path join ".github/workflows/ci.yml")
+        "tpl-keep-v7\n" | save --force ($tpl | path join "keep.txt")
+        "v7\n" | save --force ($tpl | path join "shared.txt")
+        git-in $tpl "add" "-A" | ignore
+        (git-in
+            $tpl
+            "commit"
+            "-m"
+            "T7: update shared, keep, and workflow"
+        ) | ignore
+
+        let cfg_plan = (
+            (run-remplate
+                $script
+                $tpl
+                "--dir"
+                $child1
+                "--exclude"
+                "keep.txt"
+            )
+        )
+        assert-eq $cfg_plan.branch "cfg-sync" "Config branch applied"
+        assert-eq $cfg_plan.up_to_date false "T7 detected update"
+        (assert-eq
+            (git-in $child1 "diff" "--name-only" "main" "cfg-sync" "--" ".github/workflows")
+            ""
+            "Config exclude preserved alongside CLI --exclude"
+        )
+        (assert-eq
+            (git-in $child1 "diff" "--name-only" "main" "cfg-sync" "--" "keep.txt")
+            ""
+            "CLI --exclude applied alongside config exclude"
+        )
+        let cfg_msg = (git-in $child1 "log" "-1" "--format=%B" "cfg-sync")
+        (assert-eq
+            ($cfg_msg | str contains "Co-authored-by: Config Bot <cfg@example.com>")
+            true
+            "Config trailer included in sync commit"
+        )
+        let override_plan = (
+            (run-remplate
+                $script
+                $tpl
+                "--dir"
+                $child1
+                "--branch"
+                "cli-sync"
+                "--dry-run"
+            )
+        )
+        (assert-eq
+            $override_plan.branch
+            "cli-sync"
+            "CLI --branch overrides config branch"
+        )
+
+        'bogus = true' | save --force ($child1 | path join ".config/remplate.toml")
+        git-in $child1 "add" ".config/remplate.toml" | ignore
+        git-in $child1 "commit" "-m" "child: invalid config key" | ignore
+        let bad_cfg = do { ^nu $script $tpl "--dir" $child1 "--dry-run" } | complete
+        (assert-eq
+            ($bad_cfg.exit_code != 0)
+            true
+            "Unknown key in .config/remplate.toml fails"
+        )
+        (assert-eq
+            ($bad_cfg.stderr | str contains "bogus")
+            true
+            "Unknown key error names offending key"
+        )
+
         print "All remplate unit tests passed!"
     } catch {|err|
         rm -rf $tmp

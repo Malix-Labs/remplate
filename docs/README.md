@@ -18,6 +18,21 @@ Pass `--push` to push the sync branch to `origin` (`--force-with-lease`), or `--
 nix run github:Malix-Labs/remplate -- --pr --repo <OWNER>/<REPO> --ref <REF> --branch <BRANCH> https://github.com/<OWNER>/<TEMPLATE>.git
 ```
 
+### Configuration (`.config/remplate.toml`)
+
+Commit `.config/remplate.toml` to share sync settings across local runs and CI:
+
+```toml
+template = "https://github.com/<OWNER>/<TEMPLATE>.git"
+ref = "main"
+branch = "root-template"
+base = "main"
+trailer = "Co-authored-by: Name <email>"
+exclude = [".github/workflows"]
+```
+
+All keys are optional; unknown keys fail validation. Scalar CLI flags override the config file, while `--exclude` merges with `exclude`. The config is read from the target base branch commit.
+
 ### Reusable GitHub Workflow
 
 > **Note:** GitHub's default `GITHUB_TOKEN` cannot create or update files under `.github/workflows/`. When an upstream template updates workflow files, pass either a GitHub App (`app-client-id` + `secrets.app-private-key`) or a PAT (`secrets.REMPLATE_TOKEN`) with `contents: write`, `pull-requests: write`, and `workflows: write`. Otherwise the job fails with a copy-pasteable local `--pr --repo` command in the job summary.
