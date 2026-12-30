@@ -31,7 +31,7 @@ trailer = "Co-authored-by: Name <email>"
 exclude = [".github/workflows"]
 ```
 
-All keys are optional; unknown keys fail validation. Scalar CLI flags override the config file, while `--exclude` merges with `exclude`. The config is read from the target base branch commit.
+All keys are optional; unknown keys fail validation. Scalar CLI flags override the config file, while `--exclude` merges with `exclude`. The config is read from the target base branch commit. Workflow and action inputs accept CI plumbing only (`token`, `checkout`, `install-nix`, `app-client-id`).
 
 ### Reusable GitHub Workflow
 

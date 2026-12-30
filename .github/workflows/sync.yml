@@ -3,18 +3,6 @@ name: "Template Sync"
 on:
   workflow_call:
     inputs:
-      template:
-        description: "Git URL of the upstream template repository (auto-detected from GitHub template_repository if empty)"
-        type: string
-        default: ""
-      ref:
-        description: "Upstream branch (auto-detected if empty)"
-        type: string
-        default: ""
-      branch:
-        description: "Sync PR branch name (defaults to root-template or root-template-<name>)"
-        type: string
-        default: ""
       app-client-id:
         description: "Optional GitHub App Client ID (used with secrets.app-private-key)"
         type: string
@@ -52,7 +40,4 @@ jobs:
 
       - uses: $/
         with:
-          template: ${{ inputs.template }}
-          ref: ${{ inputs.ref }}
-          branch: ${{ inputs.branch }}
           token: ${{ steps.app-token.outputs.token || secrets.token || secrets.REMPLATE_TOKEN || github.token }}
