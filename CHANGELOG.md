@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-12-30
+
+### Features
+
+- remove template/ref/branch workflow inputs in favor of .config/remplate.toml (<https://github.com/Malix-Labs/remplate/commit/dbf97c4fc9eaed95036f78b25ab6feac29d0cb5f>)
+
 ## [0.3.0] - 2026-12-30
 
 ### Features
