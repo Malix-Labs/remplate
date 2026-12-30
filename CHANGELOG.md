@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2026-12-30
+
+### Features
+
+- support .config/remplate.toml and clean up health files (<https://github.com/Malix-Labs/remplate/commit/825e8b9afb03d55410bcd3fe2cc54359633907e8>)
+- support .config/remplate.toml and drop exclude workflow input (<https://github.com/Malix-Labs/remplate/commit/b7685987d4269372aa5843bc9dfded48e8067b31>)
+
 ## [0.2.1] - 2026-12-28
 
 ### Bug Fixes
